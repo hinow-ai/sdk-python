@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hinow-ai"
+version = "1.0.0"
+description = "Official Python SDK for the HINOW AI Inference API"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.8"
+authors = [
+    { name = "HINOW AI", email = "dev@hinow.ai" }
+]
+keywords = [
+    "hinow",
+    "ai",
+    "machine-learning",
+    "llm",
+    "inference",
+    "api",
+    "openai",
+    "image-generation",
+    "text-to-speech",
+    "embeddings",
+    "deepseek",
+    "flux",
+    "stable-diffusion",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+dependencies = [
+    "httpx>=0.24.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "respx>=0.20.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+]
+
+[project.urls]
+Homepage = "https://hinow.ai"
+Documentation = "https://docs.hinow.ai"
+Repository = "https://github.com/hinow-ai/sdk-python"
+Changelog = "https://github.com/hinow-ai/sdk-python/releases"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hinow"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.mypy]
+python_version = "3.8"
+strict = true
