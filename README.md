@@ -36,7 +36,7 @@ pip install hinow-ai
 ## Quick Start
 
 ```python
-from hinow import Hinow
+from hinow_ai import Hinow
 
 client = Hinow(api_key="hi_xxx")
 
@@ -294,7 +294,7 @@ print(f"Balance: ${balance['balance']}")
 
 ```python
 import asyncio
-from hinow import Hinow
+from hinow_ai import Hinow
 
 async def main():
     client = Hinow(api_key="hi_xxx")
@@ -340,7 +340,7 @@ client = Hinow()
 ## Error Handling
 
 ```python
-from hinow import (
+from hinow_ai import (
     Hinow,
     AuthenticationError,
     RateLimitError,

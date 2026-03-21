@@ -4,7 +4,7 @@ HINOW SDK for Python
 Official Python client for the HINOW AI Inference API.
 
 Usage:
-    from hinow import Hinow
+    from hinow_ai import Hinow
 
     client = Hinow(api_key="hi_xxx")
     response = client.chat.completions.create(

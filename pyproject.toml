@@ -61,7 +61,7 @@ Repository = "https://github.com/hinow-ai/sdk-python"
 Changelog = "https://github.com/hinow-ai/sdk-python/releases"
 
 [tool.hatch.build.targets.wheel]
-packages = ["hinow"]
+packages = ["hinow_ai"]
 
 [tool.ruff]
 line-length = 100
