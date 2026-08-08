@@ -5,6 +5,7 @@ from typing import Optional
 
 import httpx
 
+from ._utils import handle_error
 from .chat import Chat
 from .images import Images
 from .audio import Audio
@@ -105,13 +106,17 @@ class Hinow:
     def get_balance(self) -> dict:
         """Current account balance. Unwraps the API's ``{"data": ..., "success": ...}``."""
         response = self._client.get("/v1/balance")
-        response.raise_for_status()
+        # handle_error, not raise_for_status: the caller expects the SDK's typed
+        # exceptions (AuthenticationError and friends), not httpx's.
+        if not 200 <= response.status_code < 300:
+            handle_error(response)
         return _unwrap_balance(response.json())
 
     async def get_balance_async(self) -> dict:
         """Current account balance (async)."""
         response = await self.async_client.get("/v1/balance")
-        response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            handle_error(response)
         return _unwrap_balance(response.json())
 
     def close(self):
