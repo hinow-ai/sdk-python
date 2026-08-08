@@ -11,6 +11,15 @@ from .audio import Audio
 from .video import Video
 from .embeddings import Embeddings
 from .models import Models
+from .tools import Tools
+from .knowledge import Files, VectorStores, Rag
+from .assistants import Beta
+
+
+def _unwrap_balance(payload: dict) -> dict:
+    if isinstance(payload, dict) and "data" in payload and "success" in payload:
+        return payload["data"]
+    return payload
 
 
 class Hinow:
@@ -64,11 +73,23 @@ class Hinow:
         self.embeddings = Embeddings(self)
         self.models = Models(self)
 
+        # Web search and website contact extraction.
+        self.tools = Tools(self)
+        # Documents and searchable knowledge.
+        self.files = Files(self)
+        self.vector_stores = VectorStores(self)
+        self.rag = Rag(self)
+        # Server-side agents, namespaced like the OpenAI SDK.
+        self.beta = Beta(self)
+
     def _default_headers(self) -> dict:
+        # No Content-Type here on purpose. httpx sets it per request:
+        # application/json when you pass json=, and multipart/form-data with the
+        # right boundary when you pass files=. Pinning it on the client broke
+        # every upload — the API saw no fields and rejected the request.
         return {
             "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "hinow-python/0.1.0",
+            "User-Agent": "hinow-python/2.0.0",
         }
 
     @property
@@ -82,16 +103,16 @@ class Hinow:
         return self._async_client
 
     def get_balance(self) -> dict:
-        """Get current account balance"""
+        """Current account balance. Unwraps the API's ``{"data": ..., "success": ...}``."""
         response = self._client.get("/v1/balance")
         response.raise_for_status()
-        return response.json()
+        return _unwrap_balance(response.json())
 
     async def get_balance_async(self) -> dict:
-        """Get current account balance (async)"""
+        """Current account balance (async)."""
         response = await self.async_client.get("/v1/balance")
         response.raise_for_status()
-        return response.json()
+        return _unwrap_balance(response.json())
 
     def close(self):
         """Close the HTTP client"""
