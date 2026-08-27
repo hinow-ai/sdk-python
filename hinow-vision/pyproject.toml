@@ -3,8 +3,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "imgsim"
-version = "0.1.0"
+name = "hinow-vision"
+version = "0.2.0"
 description = "Local-first image similarity search: index images, find visually similar ones, and identify enrolled people by face."
 readme = "README.md"
 license = "MIT"
@@ -14,6 +14,9 @@ keywords = [
     "image-search",
     "similarity-search",
     "face-recognition",
+    "visual-search",
+    "fashion-search",
+    "object-detection",
     "embeddings",
     "clip",
     "arcface",
@@ -42,10 +45,13 @@ dependencies = [
 visual = ["open_clip_torch>=2.20", "torch>=2.0"]
 # Face detection + recognition (InsightFace / ArcFace) on onnxruntime.
 face = ["insightface>=0.7.3", "onnxruntime>=1.15"]
+# Per-object search (clothing, products): open-vocabulary detection + CLIP.
+region = ["transformers>=4.35", "open_clip_torch>=2.20", "torch>=2.0"]
 server = ["fastapi>=0.100", "uvicorn>=0.23", "python-multipart>=0.0.6"]
 all = [
     "open_clip_torch>=2.20",
     "torch>=2.0",
+    "transformers>=4.35",
     "insightface>=0.7.3",
     "onnxruntime>=1.15",
     "fastapi>=0.100",
@@ -55,14 +61,14 @@ all = [
 dev = ["pytest>=7.0", "ruff>=0.4"]
 
 [project.urls]
-Homepage = "https://github.com/hinow-ai/imgsim"
-Issues = "https://github.com/hinow-ai/imgsim/issues"
+Homepage = "https://github.com/hinow-ai/hinow-vision"
+Issues = "https://github.com/hinow-ai/hinow-vision/issues"
 
 [project.scripts]
-imgsim = "imgsim.cli:main"
+hinow-vision = "hinow_vision.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/imgsim"]
+packages = ["src/hinow_vision"]
 
 [tool.ruff]
 line-length = 100
@@ -75,5 +81,8 @@ select = ["E", "F", "I", "UP", "B"]
 testpaths = ["tests"]
 
 [tool.ruff.lint.per-file-ignores]
-# FastAPI's dependency injection is expressed as call-valued defaults.
-"src/imgsim/server.py" = ["B008"]
+# B008: FastAPI's dependency injection is expressed as call-valued defaults.
+# UP007/UP045: pydantic *evaluates* these annotations at runtime, where
+# `str | None` is a TypeError on Python 3.9 — postponed annotations do not save
+# it. Optional[...] is the form that works on every version we support.
+"src/hinow_vision/server.py" = ["B008", "UP007", "UP045"]

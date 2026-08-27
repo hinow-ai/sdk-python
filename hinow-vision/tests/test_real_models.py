@@ -1,7 +1,7 @@
 """End-to-end checks against the real models.
 
 Skipped by default: they download several hundred megabytes of weights on first
-run. Enable with ``IMGSIM_REAL_MODELS=1 pytest``.
+run. Enable with ``HINOW_VISION_REAL_MODELS=1 pytest``.
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageEnhance
 
-from imgsim import ImageIndex
+from hinow_vision import ImageIndex
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("IMGSIM_REAL_MODELS") != "1",
-    reason="set IMGSIM_REAL_MODELS=1 to run against the real models",
+    os.environ.get("HINOW_VISION_REAL_MODELS") != "1",
+    reason="set HINOW_VISION_REAL_MODELS=1 to run against the real models",
 )
 
 
@@ -27,7 +27,7 @@ def sample_dir() -> Path:
 
 @pytest.fixture
 def face_index(tmp_path):
-    from imgsim.encoders.face import InsightFaceEncoder
+    from hinow_vision.encoders.face import InsightFaceEncoder
 
     with ImageIndex(tmp_path / "real.db", face_encoder=InsightFaceEncoder()) as index:
         yield index
@@ -76,7 +76,7 @@ def test_the_same_person_scores_far_above_a_stranger(face_index, tmp_path):
 
 def test_a_tightly_cropped_portrait_is_still_detected(face_index):
     """ID-style crops leave no margin; the padded retry rescues them."""
-    from imgsim.encoders.face import InsightFaceEncoder
+    from hinow_vision.encoders.face import InsightFaceEncoder
 
     tight = Image.open(sample_dir() / "Tom_Hanks_54745.png").convert("RGB")
 
@@ -87,7 +87,7 @@ def test_a_tightly_cropped_portrait_is_still_detected(face_index):
 def test_clip_returns_unit_length_vectors(tmp_path):
     import numpy as np
 
-    from imgsim.encoders.clip import ClipEncoder
+    from hinow_vision.encoders.clip import ClipEncoder
 
     encoder = ClipEncoder()
     images = [Image.open(path).convert("RGB") for path in sorted(sample_dir().glob("*"))]
@@ -98,3 +98,50 @@ def test_clip_returns_unit_length_vectors(tmp_path):
     assert batch.dtype == np.float32
     assert np.allclose(np.linalg.norm(batch, axis=1), 1.0, atol=1e-5)
     assert np.allclose(encoder.encode(images[0]), batch[0], atol=1e-5)
+
+
+def test_clip_puts_text_and_images_in_one_space():
+    """A phrase must come back as a vector the image index can be queried with."""
+    import numpy as np
+
+    from hinow_vision.encoders.clip import ClipEncoder
+
+    encoder = ClipEncoder()
+
+    vector = encoder.encode_text("a photograph of a person")
+    batch = encoder.encode_texts(["a red jacket", "a pair of shoes"])
+
+    assert vector.shape == (encoder.dim,)
+    assert batch.shape == (2, encoder.dim)
+    assert np.allclose(np.linalg.norm(batch, axis=1), 1.0, atol=1e-5)
+    # Same space as the images, so a dot product is meaningful.
+    image = Image.open(sample_dir() / "t1.jpg").convert("RGB")
+    assert -1.0 <= float(vector @ encoder.encode(image)) <= 1.0
+
+
+def test_the_region_pipeline_runs_end_to_end(tmp_path):
+    """Detect, crop, embed — with the real open-vocabulary detector."""
+    import numpy as np
+
+    from hinow_vision import ImageIndex
+    from hinow_vision.encoders.clip import ClipEncoder
+    from hinow_vision.encoders.region import OwlVitDetector, RegionEncoderImpl
+
+    clip = ClipEncoder()
+    encoder = RegionEncoderImpl(OwlVitDetector(), clip, labels=["person", "face"])
+    photo = sample_dir() / "t1.jpg"
+
+    regions = encoder.encode_regions(Image.open(photo).convert("RGB"))
+
+    assert regions, "the detector should find people in the sample group photo"
+    assert all(region.label in encoder.labels for region in regions)
+    assert np.allclose(
+        np.linalg.norm(np.stack([r.embedding for r in regions]), axis=1), 1.0, atol=1e-5
+    )
+
+    with ImageIndex(tmp_path / "regions.db", visual_encoder=clip, region_encoder=encoder) as index:
+        assert index.add(photo, spaces=["region"]).regions == len(regions)
+        # Querying with the indexed image finds its own regions exactly.
+        best = index.search_regions(photo, exclude_self=False)[0].best
+        assert best.score == pytest.approx(1.0, abs=1e-4)
+        assert index.search_text("a person", space="region", top_k=3)

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from .base import (
+    DEFAULT_SPACES,
     SPACE_FACE,
+    SPACE_REGION,
     SPACE_VISUAL,
     SPACES,
     FaceEncoder,
     ImageSource,
+    ObjectDetector,
+    RegionEncoder,
+    TextEncoder,
     VisualEncoder,
     check_space,
+    crop_box,
     default_cache_dir,
     image_bytes,
     l2_normalize,
@@ -33,10 +39,36 @@ def default_face_encoder(**kwargs) -> FaceEncoder:
     return InsightFaceEncoder(**kwargs)
 
 
+def default_region_encoder(
+    detector: ObjectDetector | None = None,
+    encoder: VisualEncoder | None = None,
+    **kwargs,
+) -> RegionEncoder:
+    """Build the stock region encoder: OWL-ViT detection into CLIP embeddings.
+
+    Pass your own ``detector`` or ``encoder`` to swap either half — a YOLO
+    trained on your catalogue, or a fashion-tuned CLIP.
+    """
+    from .region import OwlVitDetector, RegionEncoderImpl
+
+    return RegionEncoderImpl(
+        detector or OwlVitDetector(),
+        encoder or default_visual_encoder(),
+        **kwargs,
+    )
+
+
 __all__ = [
+    "DEFAULT_SPACES",
     "SPACE_FACE",
+    "SPACE_REGION",
     "SPACE_VISUAL",
     "SPACES",
+    "ObjectDetector",
+    "RegionEncoder",
+    "TextEncoder",
+    "crop_box",
+    "default_region_encoder",
     "FaceEncoder",
     "ImageSource",
     "VisualEncoder",

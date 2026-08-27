@@ -17,11 +17,17 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from PIL.Image import Image as PILImage
 
 from ..errors import UnknownSpace
-from ..types import Face
+from ..types import Detection, Face, Region
 
 SPACE_VISUAL = "visual"
 SPACE_FACE = "face"
-SPACES = (SPACE_VISUAL, SPACE_FACE)
+SPACE_REGION = "region"
+SPACES = (SPACE_VISUAL, SPACE_FACE, SPACE_REGION)
+
+#: What ``add()`` indexes when the caller does not say. The region space is
+#: opt-in: it runs an object detector on every image, which costs real time and
+#: needs its own model, so nobody pays for it without asking.
+DEFAULT_SPACES = (SPACE_VISUAL, SPACE_FACE)
 
 #: Anything that can be turned into an image: a path, raw bytes, or a PIL image.
 ImageSource = Union[str, "os.PathLike[str]", bytes, "PILImage"]
@@ -55,6 +61,34 @@ class FaceEncoder(Protocol):
     dim: int
 
     def encode_faces(self, image: PILImage) -> list[Face]: ...
+
+
+@runtime_checkable
+class TextEncoder(Protocol):
+    """Embeds a phrase into the same space as the images it will be matched to."""
+
+    def encode_text(self, text: str) -> np.ndarray: ...
+
+
+@runtime_checkable
+class ObjectDetector(Protocol):
+    """Finds the parts of an image worth embedding separately."""
+
+    name: str
+
+    def detect(self, image: PILImage, labels: Sequence[str]) -> list[Detection]: ...
+
+
+@runtime_checkable
+class RegionEncoder(Protocol):
+    """Detects regions in an image and embeds each one."""
+
+    space: str
+    name: str
+    dim: int
+    labels: Sequence[str]
+
+    def encode_regions(self, image: PILImage) -> list[Region]: ...
 
 
 def l2_normalize(vector: np.ndarray, axis: int = -1) -> np.ndarray:
@@ -99,6 +133,24 @@ def sha256_of(source: ImageSource) -> str:
     return hashlib.sha256(image_bytes(source)).hexdigest()
 
 
+def crop_box(image: PILImage, bbox: Sequence[float], pad_ratio: float = 0.06) -> PILImage:
+    """Cut a detected box out of an image, with a little margin.
+
+    Detectors tend to clip tight against the object; a small pad keeps the
+    edges — a collar, a sole, a strap — inside the crop that gets embedded.
+    """
+    x1, y1, x2, y2 = (float(value) for value in bbox)
+    pad = max(x2 - x1, y2 - y1) * pad_ratio
+    return image.crop(
+        (
+            max(0.0, x1 - pad),
+            max(0.0, y1 - pad),
+            min(float(image.width), x2 + pad),
+            min(float(image.height), y2 + pad),
+        )
+    )
+
+
 def to_bgr(image: PILImage) -> np.ndarray:
     """PIL is RGB; OpenCV-based models (InsightFace) expect BGR."""
     return np.asarray(image, dtype=np.uint8)[:, :, ::-1].copy()
@@ -109,7 +161,7 @@ def quiet_stdout():
     """Send anything printed to stdout to stderr instead.
 
     Model loaders chatter on stdout ("Applied providers: ...", download
-    progress). That is fine on a terminal but corrupts ``imgsim --json`` and
+    progress). That is fine on a terminal but corrupts ``hinow-vision --json`` and
     anything else piping our stdout, so it is diverted while models load.
     """
     with contextlib.redirect_stdout(sys.stderr):
@@ -117,17 +169,23 @@ def quiet_stdout():
 
 
 def default_cache_dir() -> Path:
-    """Where downloaded model weights live, honouring IMGSIM_CACHE_DIR."""
-    override = os.environ.get("IMGSIM_CACHE_DIR")
+    """Where downloaded model weights live, honouring HINOW_VISION_CACHE_DIR."""
+    override = os.environ.get("HINOW_VISION_CACHE_DIR")
     if override:
         return Path(override).expanduser()
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "imgsim"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "hinow-vision"
 
 
 __all__ = [
     "SPACE_VISUAL",
     "SPACE_FACE",
+    "SPACE_REGION",
     "SPACES",
+    "DEFAULT_SPACES",
+    "ObjectDetector",
+    "RegionEncoder",
+    "TextEncoder",
+    "crop_box",
     "ImageSource",
     "VisualEncoder",
     "FaceEncoder",

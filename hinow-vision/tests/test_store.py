@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from imgsim.errors import DimensionMismatch, ImageNotIndexed
-from imgsim.store import Store
+from hinow_vision.errors import DimensionMismatch, ImageNotIndexed
+from hinow_vision.store import Store
 
 
 @pytest.fixture
@@ -128,3 +128,45 @@ def test_index_survives_reopening(tmp_path):
     with Store(path) as reopened:
         results = reopened.search("visual", "enc", _vec(1, 0, 0), top_k=1)
         assert results[0]["path"] == "/photos/a.png"
+
+
+def test_search_can_be_restricted_to_labels(store):
+    jacket = store.add_image("/photos/jacket.png", "sha-j", 4, 4)
+    shoe = store.add_image("/photos/shoe.png", "sha-s", 4, 4)
+    store.add_vector(jacket.id, "region", "enc", _vec(1, 0, 0), extra={"label": "jacket"})
+    store.add_vector(shoe.id, "region", "enc", _vec(1, 0, 0), extra={"label": "shoe"})
+
+    results = store.search("region", "enc", _vec(1, 0, 0), top_k=5, labels=["jacket"])
+
+    assert [row["path"] for row in results] == ["/photos/jacket.png"]
+
+
+def test_label_filtering_survives_the_overfetch_path(store):
+    """The wanted label sits below 200 better-scoring rows of another label."""
+    target = store.add_image("/photos/jacket.png", "sha-j", 4, 4)
+    store.add_vector(target.id, "region", "enc", _vec(0, 0, 1), extra={"label": "jacket"})
+    for position in range(200):
+        other = store.add_image(f"/photos/shoe-{position}.png", f"sha-{position}", 4, 4)
+        store.add_vector(
+            other.id, "region", "enc", _vec(1, 0, 0.01 * position), extra={"label": "shoe"}
+        )
+
+    results = store.search("region", "enc", _vec(1, 0, 0.2), top_k=1, labels=["jacket"])
+
+    assert [row["path"] for row in results] == ["/photos/jacket.png"]
+
+
+def test_labels_reports_what_is_stored(store):
+    image = store.add_image("/photos/a.png", "sha-a", 4, 4)
+    store.add_vector(image.id, "region", "enc", _vec(1, 0, 0), extra={"label": "jacket"})
+    store.add_vector(image.id, "region", "enc", _vec(0, 1, 0), extra={"label": "jacket"})
+    store.add_vector(image.id, "region", "enc", _vec(0, 0, 1), extra={"label": "bag"})
+
+    assert store.labels() == [("jacket", 2), ("bag", 1)]
+
+
+def test_vectors_without_a_label_are_not_reported(store):
+    image = store.add_image("/photos/a.png", "sha-a", 4, 4)
+    store.add_vector(image.id, "face", "enc", _vec(1, 0, 0))
+
+    assert store.labels("face") == []

@@ -9,22 +9,30 @@ from pathlib import Path
 from typing import Any
 
 from .encoders import (
+    DEFAULT_SPACES,
     SPACE_FACE,
+    SPACE_REGION,
     SPACE_VISUAL,
-    SPACES,
     FaceEncoder,
     ImageSource,
+    RegionEncoder,
     VisualEncoder,
     check_space,
     default_face_encoder,
+    default_region_encoder,
     default_visual_encoder,
     l2_normalize,
     load_image,
     sha256_of,
 )
-from .errors import ImageNotIndexed, NoFaceDetected
+from .errors import (
+    ImageNotIndexed,
+    NoFaceDetected,
+    NoRegionDetected,
+    TextQueryUnsupported,
+)
 from .store import Store
-from .types import AddResult, FaceQuery, ImageRecord, Match, PersonMatch
+from .types import AddResult, FaceQuery, ImageRecord, Match, PersonMatch, RegionQuery
 
 #: File types PIL reads reliably and that people actually keep photos in.
 IMAGE_SUFFIXES = frozenset(
@@ -53,16 +61,18 @@ class ImageIndex:
 
     def __init__(
         self,
-        path: str | Path = "imgsim.db",
+        path: str | Path = "hinow_vision.db",
         *,
         visual_encoder: VisualEncoder | None = None,
         face_encoder: FaceEncoder | None = None,
+        region_encoder: RegionEncoder | None = None,
         face_threshold: float = DEFAULT_FACE_THRESHOLD,
     ) -> None:
         self.store = Store(path)
         self.face_threshold = face_threshold
         self._visual = visual_encoder
         self._face = face_encoder
+        self._region = region_encoder
 
     # -------------------------------------------------------------- encoders
 
@@ -78,8 +88,20 @@ class ImageIndex:
             self._face = default_face_encoder()
         return self._face
 
+    @property
+    def region_encoder(self) -> RegionEncoder:
+        if self._region is None:
+            # Share the visual encoder: the crops are embedded in the same space
+            # as whole images, so one CLIP is loaded instead of two.
+            self._region = default_region_encoder(encoder=self.visual_encoder)
+        return self._region
+
     def _encoder_for(self, space: str):
-        return self.visual_encoder if check_space(space) == SPACE_VISUAL else self.face_encoder
+        return {
+            SPACE_VISUAL: lambda: self.visual_encoder,
+            SPACE_FACE: lambda: self.face_encoder,
+            SPACE_REGION: lambda: self.region_encoder,
+        }[check_space(space)]()
 
     # --------------------------------------------------------------- writing
 
@@ -90,7 +112,7 @@ class ImageIndex:
         path: str | None = None,
         person: str | None = None,
         meta: dict[str, Any] | None = None,
-        spaces: Sequence[str] = SPACES,
+        spaces: Sequence[str] = DEFAULT_SPACES,
         reindex: bool = False,
     ) -> AddResult:
         """Index one image into the given spaces.
@@ -112,6 +134,7 @@ class ImageIndex:
 
         visual_done = False
         face_count = 0
+        region_count = 0
         touched = False
 
         if SPACE_VISUAL in spaces:
@@ -140,7 +163,31 @@ class ImageIndex:
                 face_count = self.store.label_image_faces(record.id, person)
                 touched = bool(face_count)
 
-        return AddResult(image=record, visual=visual_done, faces=face_count, skipped=not touched)
+        if SPACE_REGION in spaces:
+            encoder = self.region_encoder
+            if reindex or not self.store.has_vectors(record.id, SPACE_REGION, encoder.name):
+                for region in encoder.encode_regions(image):
+                    self.store.add_vector(
+                        record.id,
+                        SPACE_REGION,
+                        encoder.name,
+                        region.embedding,
+                        extra={
+                            "bbox": list(region.bbox),
+                            "label": region.label,
+                            "det_score": region.det_score,
+                        },
+                    )
+                    region_count += 1
+                touched = True
+
+        return AddResult(
+            image=record,
+            visual=visual_done,
+            faces=face_count,
+            regions=region_count,
+            skipped=not touched,
+        )
 
     def add_paths(
         self,
@@ -148,7 +195,7 @@ class ImageIndex:
         *,
         person: str | None = None,
         meta: dict[str, Any] | None = None,
-        spaces: Sequence[str] = SPACES,
+        spaces: Sequence[str] = DEFAULT_SPACES,
         reindex: bool = False,
         on_error: str = "raise",
     ) -> list[AddResult]:
@@ -172,7 +219,7 @@ class ImageIndex:
         *,
         recursive: bool = True,
         person: str | None = None,
-        spaces: Sequence[str] = SPACES,
+        spaces: Sequence[str] = DEFAULT_SPACES,
         reindex: bool = False,
         on_error: str = "skip",
     ) -> list[AddResult]:
@@ -258,6 +305,93 @@ class ImageIndex:
             results.append(FaceQuery(face=face, matches=[_row_to_match(row) for row in rows]))
         return results
 
+    def search_regions(
+        self,
+        source: ImageSource,
+        *,
+        top_k: int = 10,
+        min_score: float = 0.0,
+        labels: Sequence[str] | None = None,
+        exclude_self: bool = True,
+    ) -> list[RegionQuery]:
+        """For each object detected in the query, find matching indexed objects.
+
+        This is the clothing-search entry point: a photo of someone wearing a
+        jacket comes back as one result per garment, each matched against the
+        garments in the index rather than against whole photographs.
+
+        ``labels`` restricts what a region may match to — pass ``["jacket"]``
+        and a shoe in the index can never come back, however similar its
+        pixels. Without it, a region matches anything.
+        """
+        encoder = self.region_encoder
+        image = load_image(source)
+        regions = encoder.encode_regions(image)
+        if not regions:
+            raise NoRegionDetected(
+                f"nothing detected in the query image; the detector was looking for: "
+                f"{', '.join(encoder.labels)}"
+            )
+
+        excluded = self._self_ids(source) if exclude_self else ()
+        results: list[RegionQuery] = []
+        for region in regions:
+            rows = self.store.search(
+                SPACE_REGION,
+                encoder.name,
+                region.embedding,
+                top_k=top_k,
+                min_score=min_score,
+                exclude_image_ids=excluded,
+                # Default to matching a region only against its own kind.
+                labels=tuple(labels) if labels is not None else (region.label,),
+            )
+            results.append(RegionQuery(region=region, matches=[_row_to_match(row) for row in rows]))
+        return results
+
+    def search_text(
+        self,
+        text: str,
+        *,
+        top_k: int = 10,
+        min_score: float = 0.0,
+        space: str = SPACE_VISUAL,
+        labels: Sequence[str] | None = None,
+    ) -> list[Match]:
+        """Find images by description: "a blue denim jacket".
+
+        CLIP embeds text into the same space as images, so a phrase is just
+        another query vector. Searching the ``region`` space matches the phrase
+        against cropped garments instead of whole photos, which is markedly
+        sharper for catalogue search.
+
+        Text-to-image scores sit on a different scale than image-to-image ones:
+        a strong text match is typically 0.2-0.35, not the 0.8+ two matching
+        photographs reach. Rank text results against each other and do not
+        reuse an image-to-image threshold here.
+        """
+        space = check_space(space)
+        encoder = self._encoder_for(space)
+        # Region vectors are produced by the region encoder's inner visual
+        # encoder, so that is the one that has to embed the phrase.
+        text_encoder = getattr(encoder, "encoder", encoder)
+        if not hasattr(text_encoder, "encode_text"):
+            raise TextQueryUnsupported(
+                f"{getattr(text_encoder, 'name', type(text_encoder).__name__)} cannot embed text; "
+                "text search needs an encoder with an encode_text method, such as ClipEncoder"
+            )
+
+        query = l2_normalize(text_encoder.encode_text(text))
+        rows = self.store.search(
+            space,
+            encoder.name,
+            query,
+            top_k=top_k,
+            min_score=min_score,
+            labels=tuple(labels) if labels else (),
+        )
+        return [_row_to_match(row) for row in rows]
+
     def identify(
         self,
         source: ImageSource,
@@ -331,6 +465,10 @@ class ImageIndex:
     def persons(self) -> list[tuple[str, int]]:
         return self.store.persons()
 
+    def labels(self) -> list[tuple[str, int]]:
+        """Region labels held in the index, most common first."""
+        return self.store.labels()
+
     def stats(self) -> dict[str, Any]:
         return {
             "path": str(self.store.path),
@@ -338,6 +476,8 @@ class ImageIndex:
             "vectors": self.store.count_vectors(),
             "visual_vectors": self.store.count_vectors(SPACE_VISUAL),
             "face_vectors": self.store.count_vectors(SPACE_FACE),
+            "region_vectors": self.store.count_vectors(SPACE_REGION),
+            "labels": [{"label": label, "vectors": count} for label, count in self.store.labels()],
             "persons": len(self.store.persons()),
             "encoders": [
                 {"space": space, "encoder": name, "vectors": count}
@@ -381,5 +521,6 @@ def _row_to_match(row: dict[str, Any]) -> Match:
         ),
         space=row["space"],
         person=row.get("person"),
+        label=extra.get("label"),
         bbox=tuple(bbox) if bbox else None,
     )

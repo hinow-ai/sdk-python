@@ -88,7 +88,7 @@ class Store:
                 self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             elif version > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"index at {self.path} was written by a newer imgsim "
+                    f"index at {self.path} was written by a newer hinow-vision "
                     f"(schema v{version}, this build understands v{SCHEMA_VERSION})"
                 )
             self._conn.commit()
@@ -272,6 +272,16 @@ class Store:
         rows = self._conn.execute(sql, params).fetchall()
         return [(row["space"], row["encoder"], int(row["n"])) for row in rows]
 
+    def labels(self, space: str = "region") -> list[tuple[str, int]]:
+        """Every region label in the index with how many vectors carry it."""
+        rows = self._conn.execute(
+            "SELECT json_extract(extra, '$.label') AS label, COUNT(*) AS n"
+            " FROM vectors WHERE space = ? AND json_extract(extra, '$.label') IS NOT NULL"
+            " GROUP BY label ORDER BY n DESC, label",
+            (space,),
+        ).fetchall()
+        return [(row["label"], int(row["n"])) for row in rows]
+
     # ---------------------------------------------------------------- search
 
     def _matrix(self, space: str, encoder: str) -> tuple[np.ndarray, np.ndarray]:
@@ -308,6 +318,7 @@ class Store:
         min_score: float = -1.0,
         exclude_image_ids: Sequence[int] = (),
         persons_only: bool = False,
+        labels: Sequence[str] = (),
     ) -> list[sqlite3.Row]:
         """Return the closest stored vectors, best first.
 
@@ -334,7 +345,7 @@ class Store:
 
         # Over-fetch, because rows are dropped after ranking by the SQL filters
         # below (excluded images, unlabelled faces).
-        needs_filtering = bool(exclude_image_ids) or persons_only
+        needs_filtering = bool(exclude_image_ids) or persons_only or bool(labels)
         fetch = min(ids.size, max(top_k * 4, top_k + 32) if needs_filtering else top_k)
         # argpartition finds the top `fetch` without sorting all N.
         top = (
@@ -343,7 +354,7 @@ class Store:
         top = top[np.argsort(-scores[top], kind="stable")]
 
         by_id = {int(ids[i]): float(scores[i]) for i in top}
-        rows = self._rows_for(list(by_id), exclude_image_ids, persons_only)
+        rows = self._rows_for(list(by_id), exclude_image_ids, persons_only, labels)
         results = [_with_score(row, by_id[int(row["id"])]) for row in rows]
         results.sort(key=lambda row: row["score"], reverse=True)
 
@@ -351,7 +362,7 @@ class Store:
             # The over-fetch was not enough; fall back to ranking everything.
             order = np.argsort(-scores, kind="stable")
             by_id = {int(ids[i]): float(scores[i]) for i in order}
-            rows = self._rows_for(list(by_id), exclude_image_ids, persons_only)
+            rows = self._rows_for(list(by_id), exclude_image_ids, persons_only, labels)
             results = [_with_score(row, by_id[int(row["id"])]) for row in rows]
             results.sort(key=lambda row: row["score"], reverse=True)
 
@@ -362,6 +373,7 @@ class Store:
         vector_ids: Sequence[int],
         exclude_image_ids: Sequence[int],
         persons_only: bool,
+        labels: Sequence[str] = (),
     ) -> list[sqlite3.Row]:
         if not vector_ids:
             return []
@@ -381,6 +393,11 @@ class Store:
             params.extend(exclude_image_ids)
         if persons_only:
             sql += " AND v.person_id IS NOT NULL"
+        if labels:
+            # The label lives in the vector's JSON extra, not in a column: it is
+            # a property of the detected region, not of the image.
+            sql += f" AND json_extract(v.extra, '$.label') IN ({','.join('?' * len(labels))})"
+            params.extend(labels)
         return self._conn.execute(sql, params).fetchall()
 
 

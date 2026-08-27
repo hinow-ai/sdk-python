@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from imgsim.encoders.face import InsightFaceEncoder
+from hinow_vision.encoders.face import InsightFaceEncoder
 
 
 class StubApp:
@@ -118,7 +118,7 @@ def test_quiet_stdout_keeps_our_stdout_clean(capsys):
     """Model loaders print to stdout; that must not land in --json output."""
     import sys
 
-    from imgsim.encoders.base import quiet_stdout
+    from hinow_vision.encoders.base import quiet_stdout
 
     with quiet_stdout():
         print("Applied providers: ['CPUExecutionProvider']")

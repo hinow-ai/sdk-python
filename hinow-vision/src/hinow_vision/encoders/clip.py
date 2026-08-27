@@ -43,6 +43,7 @@ class ClipEncoder:
         self._cache_dir = cache_dir or str(default_cache_dir() / "clip")
         self._model = None
         self._preprocess = None
+        self._tokenizer = None
         self._torch = None
         self._dim: int | None = None
         # Loading is guarded so concurrent first-calls don't each build a model.
@@ -83,6 +84,7 @@ class ClipEncoder:
             self._torch = torch
             self._model = model
             self._preprocess = preprocess
+            self._tokenizer = open_clip.get_tokenizer(self.model_name)
             self._dim = int(model.visual.output_dim)
 
     def encode(self, image: PILImage) -> np.ndarray:
@@ -100,6 +102,30 @@ class ClipEncoder:
         batch = torch.stack([self._preprocess(image) for image in images]).to(self._device)
         with torch.no_grad():
             features = self._model.encode_image(batch)
+        return l2_normalize(features.cpu().numpy())
+
+    def encode_text(self, text: str) -> np.ndarray:
+        """Embed a phrase into the same space as the images.
+
+        This is what makes "blue denim jacket" a valid query against an image
+        index. Note that text-to-image scores live on a different scale than
+        image-to-image ones: a strong text match is typically 0.2-0.35, not the
+        0.8+ you see when two photographs genuinely match. Compare text scores
+        against each other, never against an image-to-image threshold.
+        """
+        return self.encode_texts([text])[0]
+
+    def encode_texts(self, texts: Sequence[str]) -> np.ndarray:
+        """Embed several phrases at once."""
+        if not texts:
+            return np.zeros((0, self.dim), dtype=np.float32)
+        self._load()
+        torch = self._torch
+        assert torch is not None and self._model is not None and self._tokenizer is not None
+
+        tokens = self._tokenizer(list(texts)).to(self._device)
+        with torch.no_grad():
+            features = self._model.encode_text(tokens)
         return l2_normalize(features.cpu().numpy())
 
     def __repr__(self) -> str:

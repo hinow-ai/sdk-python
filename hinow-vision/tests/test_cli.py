@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from imgsim.cli import main
+from hinow_vision.cli import main
 
 RED = (220, 40, 40)
 BLUE = (40, 40, 220)
@@ -91,7 +91,7 @@ def test_meta_is_stored_and_returned(db, make_image, capsys):
     query = make_image("nearly-red.png", (215, 45, 45))
     main(["--db", db, "search", str(query)])  # smoke: table output path
 
-    from imgsim import ImageIndex
+    from hinow_vision import ImageIndex
 
     with ImageIndex(db) as index:
         assert index.images()[0].meta == {"sku": "A-100"}
@@ -114,3 +114,98 @@ def test_identify_without_a_face_is_an_error(db, make_image, capsys):
 def test_unknown_space_is_rejected(db, make_image):
     with pytest.raises(SystemExit):
         main(["--db", db, "add", str(make_image("red.png", RED)), "--spaces", "sound"])
+
+
+JACKET = (255, 0, 0)
+SHOE = (0, 255, 0)
+DENIM = (60, 90, 180)
+
+
+def test_regions_command_lists_each_object(db, make_image, capsys):
+    shop = make_image("shop.png", RED, regions=[(JACKET, DENIM)])
+    main(["--db", db, "add", str(shop), "--spaces", "region"])
+
+    query = make_image("street.png", BLUE, regions=[(JACKET, DENIM), (SHOE, DENIM)])
+    code, output = run(capsys, "--db", db, "--json", "regions", str(query))
+
+    payload = json.loads(output.out)
+    assert code == 0
+    assert [entry["label"] for entry in payload] == ["jacket", "shoe"]
+    assert payload[0]["matches"][0]["path"] == str(shop)
+    assert payload[1]["matches"] == []  # nothing shoe-shaped is indexed
+
+
+def test_regions_command_honours_label_filters(db, make_image, capsys):
+    main(
+        [
+            "--db",
+            db,
+            "add",
+            str(make_image("shoe.png", RED, regions=[(SHOE, DENIM)])),
+            "--spaces",
+            "region",
+        ]
+    )
+
+    query = make_image("q.png", RED, regions=[(JACKET, DENIM)])
+    code, output = run(capsys, "--db", db, "--json", "regions", str(query), "--label", "shoe")
+
+    assert code == 0
+    assert json.loads(output.out)[0]["matches"][0]["label"] == "shoe"
+
+
+def test_search_text_command(db, make_image, capsys):
+    red = make_image("red.png", RED)
+    main(["--db", db, "add", str(red), str(make_image("blue.png", BLUE)), "--spaces", "visual"])
+
+    code, output = run(capsys, "--db", db, "--json", "search-text", "a red thing", "-k", "1")
+
+    assert code == 0
+    assert json.loads(output.out)[0]["path"] == str(red)
+
+
+def test_search_text_can_target_the_region_space(db, make_image, capsys):
+    main(
+        [
+            "--db",
+            db,
+            "add",
+            str(make_image("a.png", RED, regions=[(JACKET, (40, 40, 220))])),
+            "--spaces",
+            "region",
+        ]
+    )
+
+    code, output = run(
+        capsys, "--db", db, "--json", "search-text", "blue", "--space", "region", "-k", "1"
+    )
+
+    assert code == 0
+    assert json.loads(output.out)[0]["label"] == "jacket"
+
+
+def test_labels_command(db, make_image, capsys):
+    main(
+        [
+            "--db",
+            db,
+            "add",
+            str(make_image("a.png", RED, regions=[(JACKET, DENIM)])),
+            "--spaces",
+            "region",
+        ]
+    )
+
+    code, output = run(capsys, "--db", db, "--json", "labels")
+
+    assert code == 0
+    assert json.loads(output.out) == [{"label": "jacket", "vectors": 1}]
+
+
+def test_regions_are_not_indexed_unless_asked_for(db, make_image, capsys):
+    main(["--db", db, "add", str(make_image("a.png", RED, regions=[(JACKET, DENIM)]))])
+
+    code, output = run(capsys, "--db", db, "--json", "stats")
+
+    assert code == 0
+    assert json.loads(output.out)["region_vectors"] == 0

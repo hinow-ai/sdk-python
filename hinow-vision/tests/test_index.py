@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from imgsim.errors import ImageNotIndexed, NoFaceDetected
+from hinow_vision.errors import ImageNotIndexed, NoFaceDetected
 
 RED = (220, 40, 40)
 BLUE = (40, 40, 220)
