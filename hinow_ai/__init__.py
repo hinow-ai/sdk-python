@@ -14,9 +14,6 @@ Usage:
 """
 
 from .client import Hinow
-from .tools import Tools, Jobs
-from .knowledge import Files, VectorStores, Rag
-from .assistants import Assistants, Threads, Runs, Beta
 from .exceptions import (
     HinowError,
     AuthenticationError,
@@ -26,15 +23,8 @@ from .exceptions import (
     APIError,
 )
 
-__version__ = "2.0.0"
+__version__ = "0.1.0"
 __all__ = [
-    "Tools",
-    "Files",
-    "VectorStores",
-    "Rag",
-    "Assistants",
-    "Threads",
-    "Beta",
     "Hinow",
     "HinowError",
     "AuthenticationError",

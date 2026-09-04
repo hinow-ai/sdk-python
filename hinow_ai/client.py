@@ -5,22 +5,12 @@ from typing import Optional
 
 import httpx
 
-from ._utils import handle_error
 from .chat import Chat
 from .images import Images
 from .audio import Audio
 from .video import Video
 from .embeddings import Embeddings
 from .models import Models
-from .tools import Tools
-from .knowledge import Files, VectorStores, Rag
-from .assistants import Beta
-
-
-def _unwrap_balance(payload: dict) -> dict:
-    if isinstance(payload, dict) and "data" in payload and "success" in payload:
-        return payload["data"]
-    return payload
 
 
 class Hinow:
@@ -74,23 +64,11 @@ class Hinow:
         self.embeddings = Embeddings(self)
         self.models = Models(self)
 
-        # Web search and website contact extraction.
-        self.tools = Tools(self)
-        # Documents and searchable knowledge.
-        self.files = Files(self)
-        self.vector_stores = VectorStores(self)
-        self.rag = Rag(self)
-        # Server-side agents, namespaced like the OpenAI SDK.
-        self.beta = Beta(self)
-
     def _default_headers(self) -> dict:
-        # No Content-Type here on purpose. httpx sets it per request:
-        # application/json when you pass json=, and multipart/form-data with the
-        # right boundary when you pass files=. Pinning it on the client broke
-        # every upload — the API saw no fields and rejected the request.
         return {
             "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": "hinow-python/2.0.0",
+            "Content-Type": "application/json",
+            "User-Agent": "hinow-python/0.1.0",
         }
 
     @property
@@ -104,20 +82,16 @@ class Hinow:
         return self._async_client
 
     def get_balance(self) -> dict:
-        """Current account balance. Unwraps the API's ``{"data": ..., "success": ...}``."""
+        """Get current account balance"""
         response = self._client.get("/v1/balance")
-        # handle_error, not raise_for_status: the caller expects the SDK's typed
-        # exceptions (AuthenticationError and friends), not httpx's.
-        if not 200 <= response.status_code < 300:
-            handle_error(response)
-        return _unwrap_balance(response.json())
+        response.raise_for_status()
+        return response.json()
 
     async def get_balance_async(self) -> dict:
-        """Current account balance (async)."""
+        """Get current account balance (async)"""
         response = await self.async_client.get("/v1/balance")
-        if not 200 <= response.status_code < 300:
-            handle_error(response)
-        return _unwrap_balance(response.json())
+        response.raise_for_status()
+        return response.json()
 
     def close(self):
         """Close the HTTP client"""

@@ -77,46 +77,12 @@ class ChatCompletion:
 
 
 @dataclass
-class Delta:
-    """The piece of the answer carried by one streaming chunk."""
-
-    role: Optional[str] = None
-    content: Optional[str] = None
-    tool_calls: Optional[List[dict]] = None
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "Delta":
-        return cls(
-            role=data.get("role"),
-            content=data.get("content"),
-            tool_calls=data.get("tool_calls"),
-        )
-
-
-@dataclass
-class ChunkChoice:
-    index: int
-    delta: Delta
-    finish_reason: Optional[str] = None
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "ChunkChoice":
-        return cls(
-            index=data.get("index", 0),
-            delta=Delta.from_dict(data.get("delta", {})),
-            finish_reason=data.get("finish_reason"),
-        )
-
-
-@dataclass
 class ChatCompletionChunk:
     id: str
     object: str
     created: int
     model: str
-    # Typed like the non-streaming response, so reading a chunk is
-    # chunk.choices[0].delta.content — not a dict lookup.
-    choices: List[ChunkChoice]
+    choices: List[dict]
 
     @classmethod
     def from_dict(cls, data: dict) -> "ChatCompletionChunk":
@@ -125,7 +91,7 @@ class ChatCompletionChunk:
             object=data.get("object", "chat.completion.chunk"),
             created=data.get("created", 0),
             model=data.get("model", ""),
-            choices=[ChunkChoice.from_dict(c) for c in data.get("choices", [])],
+            choices=data.get("choices", []),
         )
 
 
@@ -191,26 +157,29 @@ class Completions:
         if tool_choice is not None:
             payload["tool_choice"] = tool_choice
 
-        # Everything goes at the top level, exactly like the OpenAI API.
-        #
-        # An earlier version nested these inside a "parameters" object. The API
-        # accepts that shape and ignores it, so temperature, max_tokens, top_p
-        # and response_format were silently dropped on every call: asking for
-        # max_tokens=10 still returned the full answer.
-        if temperature is not None:
-            payload["temperature"] = temperature
-        if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
-        if top_p is not None:
-            payload["top_p"] = top_p
-        if repetition_penalty is not None:
-            payload["repetition_penalty"] = repetition_penalty
-        if response_format is not None:
-            payload["response_format"] = response_format
+        # Build parameters object (HINOW API pattern)
+        parameters = {}
 
+        if temperature is not None:
+            parameters["temperature"] = str(temperature)
+        if max_tokens is not None:
+            parameters["max_tokens"] = str(max_tokens)
+        if top_p is not None:
+            parameters["top_p"] = str(top_p)
+        if repetition_penalty is not None:
+            parameters["repetition_penalty"] = str(repetition_penalty)
+        if response_format is not None:
+            if isinstance(response_format, dict) and "type" in response_format:
+                parameters["response_format"] = response_format["type"]
+            else:
+                parameters["response_format"] = response_format
+
+        # Add extra parameters
         for key, value in kwargs.items():
-            if value is not None:
-                payload[key] = value
+            parameters[key] = value
+
+        if parameters:
+            payload["parameters"] = parameters
 
         if stream:
             return self._stream(payload)
@@ -259,15 +228,17 @@ class Completions:
         if stream:
             payload["stream"] = stream
 
-        # Top level, same as the sync path — see the note there.
+        parameters = {}
         if temperature is not None:
-            payload["temperature"] = temperature
+            parameters["temperature"] = str(temperature)
         if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
+            parameters["max_tokens"] = str(max_tokens)
 
         for key, value in kwargs.items():
-            if value is not None:
-                payload[key] = value
+            parameters[key] = value
+
+        if parameters:
+            payload["parameters"] = parameters
 
         response = await self._client.async_client.post("/v1/chat/completions", json=payload)
 

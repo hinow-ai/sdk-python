@@ -33,195 +33,365 @@ Access **100+ AI models** through a single unified API. Generate text, images, a
 pip install hinow-ai
 ```
 
-Python 3.8 or newer. Depends on `httpx` and `pydantic`.
-
-## Quick start
+## Quick Start
 
 ```python
-import os
 from hinow_ai import Hinow
 
-client = Hinow(api_key=os.environ["HINOW_API_KEY"])
+client = Hinow(api_key="hi_xxx")
 
 response = client.chat.completions.create(
-    model="hinow/himax",
-    messages=[{"role": "user", "content": "Explain what an embedding is, in one sentence."}],
-    max_tokens=120,
+    model="deepseek-ai/deepseek-v3.2",
+    messages=[{"role": "user", "content": "Hello!"}]
 )
 
 print(response.choices[0].message.content)
 ```
 
-Model ids carry a namespace: `hinow/himax`, `hinow/hinova`, `hinow/higenesis`.
-Dropping the `hinow/` prefix returns a 404.
+## Features
 
-## What is in here
+- **Chat Completions** - Text generation with LLMs
+- **Function Calling** - Let AI call your functions
+- **Vision** - Analyze images with AI
+- **Image Generation** - Create images from text
+- **Text-to-Speech** - Convert text to audio
+- **Speech-to-Text** - Transcribe audio to text
+- **Video Generation** - Create videos from text/images
+- **Embeddings** - Generate text embeddings
+- **Streaming** - Real-time response streaming
+- **Async Support** - Full async/await support
 
-| | |
-|---|---|
-| `client.chat.completions` | Chat, streaming, function calling, JSON mode |
-| `client.embeddings` | Vector embeddings |
-| `client.images` / `audio` / `video` | Generation |
-| `client.models` | Catalogue, pricing, capabilities |
-| `client.tools` | Web search and website contact extraction |
-| `client.files` | Upload documents |
-| `client.vector_stores` | Searchable knowledge |
-| `client.rag` | Semantic search over your documents |
-| `client.beta.assistants` / `beta.threads` | Server-side agents |
-| `client.get_balance()` | Account balance |
+---
 
-## Streaming
+## Chat Completions
+
+### Basic Chat
+
+```python
+response = client.chat.completions.create(
+    model="deepseek-ai/deepseek-v3.2",
+    messages=[
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "What is the capital of France?"}
+    ],
+    temperature=0.7,
+    max_tokens=1024
+)
+
+print(response.choices[0].message.content)
+```
+
+### Streaming
 
 ```python
 for chunk in client.chat.completions.create(
-    model="hinow/hinova",
-    messages=[{"role": "user", "content": "Count to ten."}],
-    stream=True,
+    model="deepseek-ai/deepseek-v3.2",
+    messages=[{"role": "user", "content": "Tell me a story"}],
+    stream=True
 ):
-    print(chunk.choices[0].delta.content or "", end="", flush=True)
+    if chunk.choices[0].delta.get("content"):
+        print(chunk.choices[0].delta["content"], end="")
 ```
 
-## Web search
-
-Answers on the spot, US$ 0.005 per call. The shape depends on `type`: `news`
-adds a date and a source, `places` gives coordinates and a phone, and
-`autocomplete` fills `suggestions` instead of `results`.
+### Vision (Image Analysis)
 
 ```python
-web = client.tools.search("HiNow API", country="br", lang="pt-br")
-print(web["results"][0]["title"])
-
-news = client.tools.search("AI", type="news")
-print(news["results"][0]["date"])
-```
-
-Types: `search`, `news`, `images`, `videos`, `places`, `shopping`, `scholar`,
-`patents`, `autocomplete`.
-
-## Website contacts
-
-Crawls sites for emails, phones and social profiles. This one runs as a job.
-
-```python
-job = client.tools.website_contacts_and_wait(
-    ["https://example.com"],
-    max_depth=1,
-    on_poll=lambda j: print(j["status"]),
+response = client.chat.completions.create(
+    model="google/gemma-3-27b-it",
+    messages=[{
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "What's in this image?"},
+            {"type": "image_url", "image_url": {"url": "https://example.com/image.jpg"}}
+        ]
+    }]
 )
-
-for contact in job["result"]["items"]:
-    print(contact["type"], contact["value"], contact["sourceUrl"])
 ```
 
-It raises if the job fails, so a returned job always carries a `result`. For
-manual control, use `client.tools.website_contacts()` and poll
-`client.tools.jobs.retrieve(job["job_id"])` — note the field is `job_id`, not
-`id`. Repeating an identical run is served from cache and is not billed again.
+---
 
-## Agents
+## Function Calling
+
+Let the AI call your functions to perform actions or retrieve data.
 
 ```python
-import json
-
-assistant = client.beta.assistants.create(
-    model="hinow/hinova",
-    instructions="You check order status. Always use the tool.",
-    tools=[{
-        "type": "function",
-        "function": {
-            "name": "get_order",
-            "description": "Look up an order by its ID.",
-            "parameters": {
-                "type": "object",
-                "properties": {"order_id": {"type": "string", "description": 'e.g. "A-1001"'}},
-                "required": ["order_id"],
+# 1. Define your tools
+tools = [{
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "Get the current weather for a location",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "location": {
+                    "type": "string",
+                    "description": "City name, e.g. Paris, London"
+                },
+                "unit": {
+                    "type": "string",
+                    "enum": ["celsius", "fahrenheit"]
+                }
             },
-        },
-    }],
+            "required": ["location"]
+        }
+    }
+}]
+
+# 2. Send request with tools
+response = client.chat.completions.create(
+    model="deepseek-ai/deepseek-v3.2",
+    messages=[{"role": "user", "content": "What is the weather in Paris?"}],
+    tools=tools,
+    tool_choice="auto"
 )
 
-thread = client.beta.threads.create()
-client.beta.threads.messages.create(thread["id"], content="What is the status of order A-1001?")
+# 3. Handle tool calls
+message = response.choices[0].message
 
-run = client.beta.threads.runs.create_and_poll(thread["id"], assistant_id=assistant["id"])
+if message.tool_calls:
+    for tool_call in message.tool_calls:
+        args = json.loads(tool_call["function"]["arguments"])
 
-# `requires_action` is not an error: it is the run handing control back to you.
-if run["status"] == "requires_action":
-    calls = run["required_action"]["submit_tool_outputs"]["tool_calls"]
+        # Execute your function
+        result = get_weather(args["location"], args.get("unit", "celsius"))
 
-    run = client.beta.threads.runs.submit_tool_outputs(
-        thread["id"], run["id"],
-        tool_outputs=[
-            {"tool_call_id": call["id"], "output": json.dumps(look_up_order(call))}
-            for call in calls
-        ],
+        # Send result back
+        follow_up = client.chat.completions.create(
+            model="deepseek-ai/deepseek-v3.2",
+            messages=[
+                {"role": "user", "content": "What is the weather in Paris?"},
+                {"role": "assistant", "content": "", "tool_calls": message.tool_calls},
+                {"role": "tool", "tool_call_id": tool_call["id"], "content": json.dumps(result)}
+            ]
+        )
+        print(follow_up.choices[0].message.content)
+```
+
+---
+
+## Image Generation
+
+### Text to Image
+
+```python
+response = client.images.generate(
+    model="black-forest-labs/flux-1-schnell",
+    prompt="A beautiful sunset over mountains",
+    aspect_ratio="16:9",
+    output_format="jpeg"
+)
+
+print(response.data[0].url)
+```
+
+### Image to Image
+
+```python
+response = client.images.edit(
+    model="stability-ai/sd3-turbo",
+    prompt="Transform into cyberpunk style",
+    images=["https://example.com/photo.jpg"],
+    aspect_ratio="1:1"
+)
+
+print(response.data[0].url)
+```
+
+---
+
+## Audio
+
+### Text-to-Speech
+
+```python
+response = client.audio.speech.create(
+    model="inworld/tts-1.5-max",
+    input="Hello, welcome to HINOW AI!",
+    voice_id="Ashley",
+    voice_gender="female",
+    language="English",
+    output_format="mp3"
+)
+
+print(response.audio_url)
+```
+
+### Speech-to-Text
+
+```python
+response = client.audio.transcriptions.create(
+    model="openai/whisper-large-v3",
+    audio_url="https://example.com/audio.mp3",
+    language="en"
+)
+
+print(response.text)
+```
+
+---
+
+## Video Generation
+
+```python
+response = client.video.generate(
+    model="runway/gen-3-alpha",
+    prompt="A rocket launching into space",
+    aspect_ratio="16:9"
+)
+
+print(response.data[0].url)
+```
+
+---
+
+## Embeddings
+
+```python
+response = client.embeddings.create(
+    model="BAAI/bge-base-en-v1.5",
+    input=["Hello world", "Goodbye world"]
+)
+
+# Access embedding vectors
+print(len(response.data[0].embedding))  # Vector dimensions
+```
+
+---
+
+## Models
+
+### List All Models
+
+```python
+models = client.models.list()
+
+for model in models.data:
+    print(f"{model.id}: {model.name}")
+```
+
+### Get Model Details
+
+```python
+model = client.models.retrieve("deepseek-ai/deepseek-v3.2")
+print(model.context_window)
+```
+
+---
+
+## Account
+
+### Check Balance
+
+```python
+balance = client.get_balance()
+print(f"Balance: ${balance['balance']}")
+```
+
+---
+
+## Async Support
+
+```python
+import asyncio
+from hinow_ai import Hinow
+
+async def main():
+    client = Hinow(api_key="hi_xxx")
+
+    response = await client.chat.completions.create_async(
+        model="deepseek-ai/deepseek-v3.2",
+        messages=[{"role": "user", "content": "Hello!"}]
     )
-    run = client.beta.threads.runs.poll(thread["id"], run["id"])
+    print(response.choices[0].message.content)
 
-messages = client.beta.threads.messages.list(thread["id"], order="desc", limit=1)
-print(messages["data"][0]["content"][0]["text"]["value"])
+    await client.aclose()
+
+asyncio.run(main())
 ```
 
-## Knowledge and search
-
-```python
-import time
-
-file = client.files.create(b"Free shipping above R$ 200.", filename="policy.txt")
-
-store = client.vector_stores.create(name="Policies")
-attached = client.vector_stores.files.create(store["id"], file_id=file["id"])
-
-# Indexing is asynchronous. Searching before it finishes returns nothing at
-# all, with no error to tell you why.
-while attached["status"] == "in_progress":
-    time.sleep(1)
-    attached = client.vector_stores.files.retrieve(store["id"], file["id"])
-
-hits = client.rag.search("how much for free shipping?", rag_id=store["id"], top_k=2)
-print(hits["results"][0]["text"])
-```
-
-The scoping parameter is `rag_id`. Passing `vector_store_id` raises no error and
-quietly searches every document in the account instead of the store you meant.
-
-## Errors
-
-```python
-from hinow_ai import AuthenticationError, RateLimitError, InsufficientBalanceError
-
-try:
-    client.chat.completions.create(...)
-except RateLimitError:
-    ...  # back off and retry
-except AuthenticationError:
-    ...  # the key is wrong or revoked
-```
+---
 
 ## Configuration
 
 ```python
 client = Hinow(
-    api_key=os.environ["HINOW_API_KEY"],  # or leave it out and set HINOW_API_KEY
-    base_url="https://api.hinow.ai",      # or HINOW_BASE_URL
-    timeout=120.0,
-    max_retries=3,
+    api_key="hi_xxx",                    # Required (or set HINOW_API_KEY env var)
+    base_url="https://api.hinow.ai",     # Optional: custom base URL
+    timeout=120.0,                        # Optional: request timeout in seconds
+    max_retries=3,                        # Optional: max retry attempts
 )
 ```
 
-## Upgrading from 1.x
+### Environment Variables
 
-`temperature`, `max_tokens`, `top_p` and `response_format` used to be nested
-inside a `parameters` object before being sent. The API accepts that shape and
-ignores it, so those options never took effect: asking for `max_tokens=10`
-returned the full answer anyway.
+```bash
+export HINOW_API_KEY=hi_xxx
+export HINOW_BASE_URL=https://api.hinow.ai  # Optional
+```
 
-They are now sent at the top level, as the API expects. Nothing in your code has
-to change, but calls that quietly ignored a token limit will start honouring it.
+```python
+# API key will be read from environment
+client = Hinow()
+```
 
-Streaming chunks are also typed now: `chunk.choices[0].delta.content` instead of
-`chunk.choices[0]["delta"]["content"]`.
+---
+
+## Error Handling
+
+```python
+from hinow_ai import (
+    Hinow,
+    AuthenticationError,
+    RateLimitError,
+    InsufficientBalanceError,
+    InvalidRequestError,
+    APIError,
+)
+
+try:
+    response = client.chat.completions.create(...)
+except AuthenticationError:
+    print("Invalid API key")
+except InsufficientBalanceError:
+    print("Please add credits to your account")
+except RateLimitError:
+    print("Rate limited, please retry later")
+except InvalidRequestError as e:
+    print(f"Bad request: {e.message}")
+except APIError as e:
+    print(f"API error [{e.status_code}]: {e.message}")
+```
+
+---
+
+## Supported Models
+
+HINOW provides access to 100+ models across multiple providers:
+
+| Category | Example Models |
+|----------|---------------|
+| **Chat/LLM** | DeepSeek V3, Gemma 3, Llama 3.3, Qwen 2.5 |
+| **Image Generation** | FLUX, Stable Diffusion 3, DALL-E 3 |
+| **Text-to-Speech** | ElevenLabs, OpenAI TTS, Inworld |
+| **Speech-to-Text** | Whisper Large V3 |
+| **Video** | Runway Gen-3, Kling, Minimax |
+| **Embeddings** | BGE, E5, OpenAI Embeddings |
+
+[View all models →](https://hinow.ai/models)
+
+---
+
+## Links
+
+- [Website](https://hinow.ai)
+- [Documentation](https://docs.hinow.ai)
+- [API Reference](https://docs.hinow.ai/api)
+- [Get API Key](https://platform.hinow.ai)
+- [GitHub](https://github.com/hinow-ai/sdk-python)
+
+---
 
 ## License
 
-MIT
+MIT © [HINOW AI](https://hinow.ai)
