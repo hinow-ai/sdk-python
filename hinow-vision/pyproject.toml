@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hinow-vision"
+version = "0.2.0"
+description = "Local-first image similarity search: index images, find visually similar ones, and identify enrolled people by face."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "HINOW AI", email = "dev@hinow.ai" }]
+keywords = [
+    "image-search",
+    "similarity-search",
+    "face-recognition",
+    "visual-search",
+    "fashion-search",
+    "object-detection",
+    "embeddings",
+    "clip",
+    "arcface",
+    "insightface",
+    "vector-search",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+    "numpy>=1.21",
+    "pillow>=9.0",
+]
+
+[project.optional-dependencies]
+# Whole-image similarity (CLIP). Pulls in torch.
+visual = ["open_clip_torch>=2.20", "torch>=2.0"]
+# Face detection + recognition (InsightFace / ArcFace) on onnxruntime.
+face = ["insightface>=0.7.3", "onnxruntime>=1.15"]
+# Per-object search (clothing, products): open-vocabulary detection + CLIP.
+region = ["transformers>=4.35", "open_clip_torch>=2.20", "torch>=2.0"]
+server = ["fastapi>=0.100", "uvicorn>=0.23", "python-multipart>=0.0.6"]
+all = [
+    "open_clip_torch>=2.20",
+    "torch>=2.0",
+    "transformers>=4.35",
+    "insightface>=0.7.3",
+    "onnxruntime>=1.15",
+    "fastapi>=0.100",
+    "uvicorn>=0.23",
+    "python-multipart>=0.0.6",
+]
+dev = ["pytest>=7.0", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/hinow-ai/hinow-vision"
+Issues = "https://github.com/hinow-ai/hinow-vision/issues"
+
+[project.scripts]
+hinow-vision = "hinow_vision.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hinow_vision"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# B008: FastAPI's dependency injection is expressed as call-valued defaults.
+# UP007/UP045: pydantic *evaluates* these annotations at runtime, where
+# `str | None` is a TypeError on Python 3.9 — postponed annotations do not save
+# it. Optional[...] is the form that works on every version we support.
+"src/hinow_vision/server.py" = ["B008", "UP007", "UP045"]
