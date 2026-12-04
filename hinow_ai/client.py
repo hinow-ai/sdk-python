@@ -82,13 +82,27 @@ class Hinow:
         return self._async_client
 
     def get_balance(self) -> dict:
-        """Get current account balance"""
+        """Get the current balance and this month's limits (GET /v1/balance).
+
+        Returns the raw response: ``{"success": True, "data": {...}}``. In ``data``:
+
+        - ``balance``: credits (USD) of the account that pays. ``None`` when
+          ``balance_visible`` is ``False``: a personal key used in another
+          owner's organization does not see that account's balance; then
+          ``month_usage`` and ``monthly_budget`` are absent too.
+        - ``month_usage`` / ``monthly_budget`` (``None`` = no limit),
+          ``project_usage`` / ``project_monthly_limit`` and ``reset_at`` (unix):
+          only when the counters were read live.
+        - ``member_monthly_limit`` (``None`` = no limit) and ``member_usage``:
+          with a personal key, the person's own monthly limit and spend in the
+          organization.
+        """
         response = self._client.get("/v1/balance")
         response.raise_for_status()
         return response.json()
 
     async def get_balance_async(self) -> dict:
-        """Get current account balance (async)"""
+        """Get the current balance and this month's limits (async); see get_balance."""
         response = await self.async_client.get("/v1/balance")
         response.raise_for_status()
         return response.json()

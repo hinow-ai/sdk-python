@@ -284,8 +284,14 @@ print(model.context_window)
 ### Check Balance
 
 ```python
-balance = client.get_balance()
-print(f"Balance: ${balance['balance']}")
+data = client.get_balance()["data"]
+if data.get("balance_visible", True):
+    print(f"Balance: ${data['balance']:.2f}")
+else:
+    # Personal key in another owner's organization: that account's balance
+    # is not shown (balance is None); your own monthly limit and spend are.
+    print(f"Spent this month: ${data.get('member_usage', 0):.2f}"
+          f" (limit: {data.get('member_monthly_limit') or 'none'})")
 ```
 
 ---
